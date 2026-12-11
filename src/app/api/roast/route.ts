@@ -14,6 +14,9 @@ import {
 import { checkRateLimit } from "@/lib/ratelimit";
 import { GitHubAnalysis, RoastApiResponse, RoastMode } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 30;
+
 const VALID_MODES = new Set<RoastMode>([
   "friendly",
   "savage",

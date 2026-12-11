@@ -12,6 +12,8 @@ export class AIError extends Error {
   }
 }
 
+const MAX_TOKENS = 4096;
+
 function clampScore(value: unknown, fallback: number): number {
   const num = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(num)) return fallback;
@@ -27,23 +29,68 @@ function normalizeStringArray(
     .filter((item): item is string => typeof item === "string")
     .map((item) => item.trim())
     .filter(Boolean)
-    .slice(0, 5);
+    .slice(0, 4);
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
-function sanitizeJsonText(raw: string): string {
-  const trimmed = raw.trim();
-  if (trimmed.startsWith("```")) {
-    return trimmed
-      .replace(/^```(?:json)?\s*/i, "")
-      .replace(/\s*```$/, "")
-      .trim();
+function parseRoastJson(raw: string): Record<string, unknown> {
+  const trimmed = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/, "")
+    .trim();
+
+  try {
+    return JSON.parse(trimmed) as Record<string, unknown>;
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(trimmed.slice(start, end + 1)) as Record<
+        string,
+        unknown
+      >;
+    }
+    throw new Error("Invalid JSON payload from AI model");
   }
-  return trimmed;
 }
 
 export function getGroqModel(): string {
   return process.env.GROQ_MODEL?.trim() || "llama-3.3-70b-versatile";
+}
+
+function getHttpStatus(error: unknown): number {
+  if (typeof error === "object" && error !== null && "status" in error) {
+    const status = Number((error as { status: unknown }).status);
+    if (Number.isFinite(status)) return status;
+  }
+  return 502;
+}
+
+async function requestGroqCompletion(
+  groq: Groq,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  temperature: number,
+  useJsonMode: boolean
+): Promise<string> {
+  const completion = await groq.chat.completions.create({
+    model,
+    temperature,
+    max_tokens: MAX_TOKENS,
+    ...(useJsonMode ? { response_format: { type: "json_object" as const } } : {}),
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userPrompt },
+    ],
+  });
+
+  const content = completion.choices[0]?.message?.content;
+  if (!content || !content.trim()) {
+    throw new AIError("Groq returned an empty response.", 502);
+  }
+  return content;
 }
 
 export async function generateRoast(
@@ -53,59 +100,66 @@ export async function generateRoast(
   const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
     throw new AIError(
-      "GROQ_API_KEY is not configured. Please add your Groq API key in .env.local.",
+      "GROQ_API_KEY is not configured on the server.",
       503
     );
   }
 
   const groq = new Groq({ apiKey });
   const model = getGroqModel();
+  const systemPrompt = buildSystemPrompt(mode);
+  const userPrompt = buildUserPrompt(analysis);
+  const temperature = mode === "senior" ? 0.65 : 0.75;
 
-  let rawContent: string | null = null;
+  let parsed: Record<string, unknown> | null = null;
+  let lastError: unknown = null;
 
-  try {
-    const completion = await groq.chat.completions.create({
-      model,
-      temperature: mode === "senior" ? 0.7 : 0.88,
-      max_tokens: 1100,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: buildSystemPrompt(mode) },
-        { role: "user", content: buildUserPrompt(analysis) },
-      ],
-    });
-
-    rawContent = completion.choices[0]?.message?.content ?? null;
-  } catch (error: unknown) {
-    const status =
-      typeof error === "object" && error !== null && "status" in error
-        ? Number((error as { status: unknown }).status)
-        : 502;
-    const message =
-      error instanceof Error ? error.message : "Groq API request failed.";
-
-    if (status === 401) {
-      throw new AIError("Invalid GROQ_API_KEY configured on the server.", 502);
-    }
-    if (status === 429) {
-      throw new AIError(
-        "AI roast engine is temporarily busy (Groq rate limit). Please retry in a few seconds.",
-        429
+  // Attempt 1: strict JSON mode; Attempt 2: fallback without response_format
+  for (const useJsonMode of [true, false]) {
+    try {
+      const rawContent = await requestGroqCompletion(
+        groq,
+        model,
+        systemPrompt,
+        userPrompt,
+        temperature,
+        useJsonMode
       );
+      parsed = parseRoastJson(rawContent);
+      break;
+    } catch (error: unknown) {
+      lastError = error;
+      const status = getHttpStatus(error);
+
+      // Fail fast on auth or rate-limit errors
+      if (status === 401) {
+        throw new AIError("Invalid GROQ_API_KEY configured on the server.", 502);
+      }
+      if (status === 429) {
+        throw new AIError(
+          "AI roast engine is temporarily busy (Groq rate limit). Please retry in a few seconds.",
+          429
+        );
+      }
+
+      // Retry once without response_format if JSON validation/parsing failed
+      if (useJsonMode) {
+        console.warn(
+          "[GitRoast AI] First attempt failed, retrying without json_object mode:",
+          error instanceof Error ? error.message : error
+        );
+        continue;
+      }
     }
-    throw new AIError(`Failed to generate AI roast: ${message}`, 502);
   }
 
-  if (!rawContent) {
-    throw new AIError("Groq returned an empty response.", 502);
-  }
-
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(sanitizeJsonText(rawContent)) as Record<string, unknown>;
-  } catch {
+  if (!parsed) {
+    const message =
+      lastError instanceof Error
+        ? lastError.message
+        : "AI roast response could not be generated cleanly.";
     throw new AIError(
-      "AI roast response could not be parsed cleanly. Please try again.",
+      `Failed to generate valid AI roast JSON: ${message}`,
       502
     );
   }

@@ -22,8 +22,18 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
-const appUrl =
-  process.env.NEXT_PUBLIC_APP_URL?.trim() || "http://localhost:3000";
+function resolveAppUrl(): string {
+  const configured =
+    process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim() ||
+    process.env.VERCEL_URL?.trim();
+
+  if (!configured) return "http://localhost:3000";
+  if (/^https?:\/\//i.test(configured)) return configured;
+  return `https://${configured}`;
+}
+
+const appUrl = resolveAppUrl();
 
 export const metadata: Metadata = {
   metadataBase: new URL(appUrl),
