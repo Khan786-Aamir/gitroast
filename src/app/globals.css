@@ -1,0 +1,55 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: #fcf9f2;
+    color: #1f2937;
+    overflow-x: hidden;
+  }
+}
+
+@layer utilities {
+  .bg-warm-dots {
+    background-image: radial-gradient(
+      rgba(207, 132, 35, 0.14) 1px,
+      transparent 1px
+    );
+    background-size: 28px 28px;
+  }
+
+  .editorial-card {
+    background-color: #ffffff;
+    border: 1px solid rgba(207, 132, 35, 0.22);
+    box-shadow: 0 12px 36px -16px rgba(185, 112, 23, 0.14),
+      0 2px 8px -2px rgba(31, 41, 55, 0.04);
+  }
+
+  .editorial-card-hover {
+    transition: transform 0.22s ease, border-color 0.22s ease,
+      box-shadow 0.22s ease;
+  }
+
+  .editorial-card-hover:hover {
+    transform: translateY(-2px);
+    border-color: rgba(207, 132, 35, 0.45);
+    box-shadow: 0 18px 42px -16px rgba(185, 112, 23, 0.22),
+      0 4px 12px -2px rgba(31, 41, 55, 0.06);
+  }
+
+  .text-gradient-saffron {
+    background: linear-gradient(90deg, #cf8423 0%, #d96b27 55%, #b97017 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+  }
+}
